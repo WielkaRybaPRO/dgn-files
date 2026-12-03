@@ -1,0 +1,577 @@
+Attribute VB_Name = "UzupelnijBiegi"
+'==============================================================================
+' UzupelnijBiegi - MicroStation CONNECT (VBA)
+'
+' Uzupe³nia bibliotekê Schody_techniczne_LK86_spocznik150_skarpa.cel
+' o biegi z listy w Schody_techniczne_v3_LK85.cel, których jeszcze w niej nie ma.
+'
+' Wzorzec: cela "Schody techniczne 9.750 - 21.78" (65 stopni).
+' Dla ka¿dego brakuj¹cego biegu (n stopni) makro:
+'   1. kopiuje model wzorca pod nazw¹ z listy v3,
+'   2. usuwa / dok³ada stopnie (0.30 m w poziomie, 0.15 m w pionie),
+'   3. przycina / przed³u¿a skarpê po obu stronach
+'      (ostatni segment koñczy siê nie dalej ni¿ koniec biegu),
+'   4. przesuwa ostatni s³upek i zakoñczenie balustrady razem z koñcem biegu,
+'      usuwa / dok³ada s³upki poœrednie (rozstaw jak we wzorcu,
+'      co najmniej 0.40 m przed ostatnim s³upkiem),
+'   5. ustawia koniec obu pochwytów 1.276 m przed koñcem biegu,
+'   6. usuwa zdublowane znaczniki (linia + okr¹g) na X = 3.104 m,
+'      które wystêpuj¹ tylko we wzorcu.
+'
+' Makra do uruchomienia (Narzêdzia > Makra > Uruchom / Alt+F8):
+'   UtworzTestowe     - tworzy 3 cele próbne (0.300, 4.500, 11.25)
+'   UtworzWszystkie   - tworzy wszystkie brakuj¹ce cele (istniej¹ce pomija)
+'   UsunWygenerowane  - usuwa wszystkie cele utworzone przez to makro
+'
+' Raport: UzupelnijBiegi_log.txt w folderze otwartego pliku .cel.
+'==============================================================================
+Option Explicit
+
+' ---- Konfiguracja ------------------------------------------------------------
+Private Const WZORZEC As String = "Schody techniczne 9.750 - 21.78"
+Private Const N_WZORCA As Long = 65
+Private Const PREFIKS As String = "Schody techniczne "
+Private Const OPIS_AUTO As String = "auto: UzupelnijBiegi"
+Private Const USUN_ZNACZNIKI As Boolean = True
+
+' Wymiary w jednostkach zapisu pliku wzorcowego (10000 = 1 m).
+' Makro samo przelicza je na jednostki robocze na podstawie stopni wzorca.
+Private Const X_START As Double = 15000           ' koniec spocznika 1.50 m = pocz¹tek biegu
+Private Const KROK_X As Double = 3000             ' stopieñ: 0.30 m w poziomie
+Private Const KROK_Z As Double = 1500             ' stopieñ: 0.15 m w pionie
+Private Const POCHWYT_PRZED_KONCEM As Double = 12760
+Private Const POCHWYT_Y As Double = -14000
+Private Const POCHWYT_MIN_SKOS As Double = 1500   ' min. d³ugoœæ pochylonej czêœci pochwytu
+Private Const SLUPEK_MIN_ODSTEP As Double = 4000  ' min. odstêp s³upka poœredniego od ostatniego
+Private Const SKARPA_L_Y1 As Double = -18440
+Private Const SKARPA_L_Y2 As Double = -10000
+Private Const SKARPA_P_Y1 As Double = 5000
+Private Const SKARPA_P_Y2 As Double = 13440
+Private Const ZNACZNIK_X As Double = 31043
+Private Const ZNACZNIK_Y As Double = 9000
+Private Const TOL As Double = 20
+Private Const KROTKI_BIEG As Long = 6             ' do tylu stopni: ostrze¿enie w raporcie
+
+' ---- Stan --------------------------------------------------------------------
+Private mJ As Double                              ' jednostki robocze na 1 jednostkê zapisu
+Private mOX As Double, mOY As Double, mOZ As Double
+Private mLog As String
+
+'==============================================================================
+' Makra publiczne
+'==============================================================================
+Public Sub UtworzTestowe()
+    Uruchom Array(PREFIKS & "0.300 - 0.670", PREFIKS & "4.500 - 10.05", PREFIKS & "11.25 - 25.13")
+End Sub
+
+Public Sub UtworzWszystkie()
+    Uruchom ListaBiegow()
+End Sub
+
+Public Sub UsunWygenerowane()
+    Dim doUsuniecia As New Collection
+    Dim m As ModelReference, v As Variant, bledy As Long
+
+    For Each m In ActiveDesignFile.Models
+        If m.Description = OPIS_AUTO Then doUsuniecia.Add m
+    Next
+    If doUsuniecia.Count = 0 Then
+        MsgBox "Brak cel utworzonych przez makro.", vbInformation
+        Exit Sub
+    End If
+    If MsgBox("Usun¹æ " & doUsuniecia.Count & " cel utworzonych przez makro?", _
+              vbYesNo + vbQuestion) <> vbYes Then Exit Sub
+
+    On Error Resume Next
+    For Each v In doUsuniecia
+        Set m = v
+        Err.Clear
+        ActiveDesignFile.Models.Delete m
+        If Err.Number <> 0 Then bledy = bledy + 1
+    Next
+    On Error GoTo 0
+
+    If bledy = 0 Then
+        MsgBox "Usuniêto cel: " & doUsuniecia.Count, vbInformation
+    Else
+        MsgBox "Usuniêto cel: " & (doUsuniecia.Count - bledy) & vbCrLf & _
+               "Nie uda³o siê usun¹æ: " & bledy & vbCrLf & _
+               "(aktywnego modelu nie mo¿na usun¹æ - prze³¹cz siê na Default i powtórz)", vbExclamation
+    End If
+End Sub
+
+'==============================================================================
+' Lista biegów z Schody_techniczne_v3_LK85.cel
+' (bieg 9.000 ma w v3 literówkê "9.000 - 10.10"; tutaj poprawnie "9.000 - 20.10")
+'==============================================================================
+Private Function ListaBiegow() As Variant
+    Dim s As String, t() As String, i As Long
+    s = ""
+    s = s & "0.300 - 0.670|0.450 - 1.005|0.600 - 1.340|0.750 - 1.675|0.900 - 2.010|1.050 - 2.345|"
+    s = s & "1.200 - 2.680|1.350 - 3.015|1.500 - 3.350|1.650 - 3.685|1.800 - 4.020|1.950 - 4.355|"
+    s = s & "2.100 - 4.690|2.250 - 5.025|2.400 - 5.360|2.550 - 5.695|2.850 - 6.365|3.000 - 6.700|"
+    s = s & "3.150 - 7.035|3.300 - 7.370|3.450 - 7.705|3.600 - 8.040|3.750 - 8.375|3.900 - 8.710|"
+    s = s & "4.050 - 9.045|4.200 - 9.380|4.350 - 9.715|4.500 - 10.05|4.650 - 10.39|4.800 - 10.72|"
+    s = s & "4.950 - 11.06|5.100 - 11.39|5.250 - 11.73|5.400 - 12.06|5.550 - 12.40|5.700 - 12.73|"
+    s = s & "5.850 - 13.07|6.000 - 13.40|6.150 - 13.74|6.300 - 14.07|6.450 - 14.41|6.600 - 14.74|"
+    s = s & "6.750 - 15.08|6.900 - 15.41|7.050 - 15.75|7.200 - 16.08|7.350 - 16.42|7.500 - 16.75|"
+    s = s & "7.650 - 17.09|7.800 - 17.42|7.950 - 17.76|8.100 - 18.09|8.250 - 18.43|8.400 - 18.76|"
+    s = s & "8.550 - 19.10|8.700 - 19.43|8.850 - 19.77|9.000 - 20.10|9.150 - 20.44|9.300 - 20.77|"
+    s = s & "9.450 - 21.11|9.600 - 21.44|9.750 - 21.78|9.900 - 22.11|10.05 - 22.45|10.20 - 22.78|"
+    s = s & "10.35 - 23.12|10.50 - 23.45|10.65 - 23.79|10.80 - 24.12|10.95 - 24.46|11.10 - 24.79|"
+    s = s & "11.25 - 25.13"
+    t = Split(s, "|")
+    For i = LBound(t) To UBound(t)
+        t(i) = PREFIKS & t(i)
+    Next
+    ListaBiegow = t
+End Function
+
+'==============================================================================
+' Przebieg
+'==============================================================================
+Private Sub Uruchom(nazwy As Variant)
+    Dim wz As ModelReference
+    Dim i As Long, nazwa As String, utworzone As Long, pominiete As Long
+
+    mLog = "UzupelnijBiegi  " & Now & vbCrLf & "Plik: " & ActiveDesignFile.FullName & vbCrLf & vbCrLf
+
+    Set wz = ZnajdzModel(WZORZEC)
+    If wz Is Nothing Then
+        MsgBox "Nie znaleziono celi wzorcowej """ & WZORZEC & """." & vbCrLf & _
+               "Otwórz w MicroStation plik Schody_techniczne_LK86_spocznik150_skarpa.cel.", vbExclamation
+        Exit Sub
+    End If
+    If Not Kalibruj(wz) Then Exit Sub
+
+    For i = LBound(nazwy) To UBound(nazwy)
+        nazwa = nazwy(i)
+        If Not ZnajdzModel(nazwa) Is Nothing Then
+            pominiete = pominiete + 1
+            Loguj "pominiêto (ju¿ istnieje): " & nazwa
+        Else
+            UtworzBieg wz, nazwa, LiczbaStopni(nazwa)
+            utworzone = utworzone + 1
+        End If
+    Next
+
+    ZapiszLog
+    MsgBox "Utworzono cel: " & utworzone & vbCrLf & _
+           "Pominiêto (ju¿ istnia³y): " & pominiete & vbCrLf & vbCrLf & _
+           "Szczegó³y i ostrze¿enia:" & vbCrLf & SciezkaLogu(), vbInformation
+End Sub
+
+' Ustala skalê i po³o¿enie uk³adu wzorca na podstawie jego 65 stopni.
+Private Function Kalibruj(wz As ModelReference) As Boolean
+    Dim v As Variant, e As Element, r As Range3d
+    Dim dx As Double, dy As Double, dz As Double
+    Dim n As Long, rMin As Range3d, rMax As Range3d
+
+    For Each v In Elementy(wz)
+        Set e = v
+        If e.Type = msdElementTypeCellHeader Then
+            r = e.Range
+            dx = r.High.X - r.Low.X
+            dy = r.High.Y - r.Low.Y
+            dz = r.High.Z - r.Low.Z
+            If dx > 0 Then
+                If Abs(dy / dx - 8# / 3#) < 0.03 And Abs(dz / dx - 0.5) < 0.03 Then
+                    n = n + 1
+                    If n = 1 Then
+                        rMin = r
+                        rMax = r
+                    Else
+                        If r.Low.X < rMin.Low.X Then rMin = r
+                        If r.Low.X > rMax.Low.X Then rMax = r
+                    End If
+                End If
+            End If
+        End If
+    Next
+
+    If n <> N_WZORCA Then
+        MsgBox "We wzorcu znaleziono " & n & " stopni, oczekiwano " & N_WZORCA & "." & vbCrLf & _
+               "Makro przerwane - nic nie zmieniono.", vbExclamation
+        Exit Function
+    End If
+
+    mJ = (rMax.Low.X - rMin.Low.X) / (N_WZORCA - 1) / KROK_X
+    If mJ <= 0 Then
+        MsgBox "Nieoczekiwany kierunek biegu we wzorcu. Makro przerwane - nic nie zmieniono.", vbExclamation
+        Exit Function
+    End If
+    mOX = rMin.Low.X - X_START * mJ
+    mOY = (rMin.Low.Y + rMin.High.Y) / 2
+    mOZ = rMin.Low.Z + 2 * KROK_Z * mJ
+
+    Loguj "Kalibracja: 1 m = " & Format(10000 * mJ, "0.######") & " jedn. roboczych" & vbCrLf
+    Kalibruj = True
+End Function
+
+Private Sub UtworzBieg(wz As ModelReference, ByVal nazwa As String, ByVal n As Long)
+    Dim m As ModelReference
+    Dim k As Long, xKon As Double, d As Point3d
+    Dim stopnie As New Collection, skL As New Collection, skP As New Collection
+    Dim slupki As New Collection, pochwyty As New Collection
+    Dim zakonczenia As New Collection, znaczniki As New Collection
+    Dim v As Variant, e As Element, c As Element, r As Range3d
+    Dim ost As Element, j As Long
+    Dim usStop As Long, doStop As Long, usSk As Long, doSk As Long
+    Dim usSl As Long, doSl As Long, usZn As Long
+    Dim info As String, uwagi As String
+
+    On Error GoTo Blad
+
+    Set m = ActiveDesignFile.Models.Copy(wz, nazwa, OPIS_AUTO)
+    On Error Resume Next
+    m.CanBePlacedAsCell = True
+    On Error GoTo Blad
+
+    k = n - N_WZORCA                                  ' <0 skracanie, >0 wyd³u¿anie
+    xKon = X_START + n * KROK_X                       ' koniec biegu (jedn. zapisu)
+    d = Wektor(k * KROK_X, 0, -k * KROK_Z)            ' przesuniêcie koñca biegu
+
+    For Each v In Elementy(m)
+        Set e = v
+        Select Case Klasa(e)
+            Case "stopien": stopnie.Add e
+            Case "skarpaL": skL.Add e
+            Case "skarpaP": skP.Add e
+            Case "slupek": slupki.Add e
+            Case "pochwyt": pochwyty.Add e
+            Case "zakonczenie": zakonczenia.Add e
+            Case "znacznik": znaczniki.Add e
+        End Select
+    Next
+
+    If stopnie.Count <> N_WZORCA Or slupki.Count < 3 Or pochwyty.Count <> 2 _
+       Or zakonczenia.Count <> 1 Or skL.Count < 2 Or skP.Count < 2 Then
+        uwagi = uwagi & " | UWAGA: nietypowy wzorzec (stopnie " & stopnie.Count & ", s³upki " & slupki.Count & _
+                ", pochwyty " & pochwyty.Count & ", zakoñczenia " & zakonczenia.Count & _
+                ", skarpa " & skL.Count & "/" & skP.Count & ") - sprawdŸ celê"
+    End If
+
+    ' 1. Stopnie
+    Set ost = NajdalszyX(stopnie, True)
+    For Each v In stopnie
+        Set e = v
+        r = e.Range
+        If RX((r.Low.X + r.High.X) / 2) > xKon Then
+            m.RemoveElement e
+            usStop = usStop + 1
+        End If
+    Next
+    If Not ost Is Nothing Then
+        For j = 1 To k
+            Set c = ost.Clone
+            c.Move Point3dScale(Wektor(KROK_X, 0, -KROK_Z), j)
+            m.AddElement c
+            doStop = doStop + 1
+        Next
+    End If
+
+    ' 2. Skarpa (lewa i prawa)
+    DopasujSkarpe m, skL, xKon, usSk, doSk, uwagi
+    DopasujSkarpe m, skP, xKon, usSk, doSk, uwagi
+
+    ' 3. S³upki i zakoñczenie balustrady
+    DopasujSlupki m, slupki, k, d, usSl, doSl, uwagi
+    For Each v In zakonczenia
+        Set e = v
+        e.Move d
+        e.Rewrite
+    Next
+
+    ' 4. Pochwyty
+    For Each v In pochwyty
+        Set e = v
+        UstawPochwyt m, e, xKon, uwagi
+    Next
+
+    ' 5. Zdublowane znaczniki ze wzorca
+    If USUN_ZNACZNIKI Then
+        For Each v In znaczniki
+            Set e = v
+            m.RemoveElement e
+            usZn = usZn + 1
+        Next
+    End If
+
+    If n <= KROTKI_BIEG Then
+        uwagi = uwagi & " | krótki bieg - sprawdŸ rêcznie pochwyty i s³upki"
+    End If
+
+    info = nazwa & "  (stopni: " & n & ")" & _
+           "  stopnie -" & usStop & "/+" & doStop & _
+           ", skarpa -" & usSk & "/+" & doSk & _
+           ", s³upki -" & usSl & "/+" & doSl & _
+           ", znaczniki -" & usZn & uwagi
+    Loguj info
+    Exit Sub
+
+Blad:
+    Loguj "B£¥D przy " & nazwa & ": " & Err.Description & " (cela mog³a zostaæ utworzona czêœciowo)"
+End Sub
+
+' Usuwa segmenty skarpy wychodz¹ce poza koniec biegu i dok³ada brakuj¹ce.
+Private Sub DopasujSkarpe(m As ModelReference, segs As Collection, ByVal xKon As Double, _
+                          ByRef usun As Long, ByRef dodaj As Long, ByRef uwagi As String)
+    Dim a As Element, b As Element, ost As Element, e As Element, c As Element
+    Dim ra As Range3d, rb As Range3d, r As Range3d
+    Dim krok As Point3d, krokX As Double, ostX As Double, v As Variant, j As Long
+
+    If segs.Count < 2 Then Exit Sub
+    Set a = NajdalszyX(segs, False)
+    ra = a.Range
+    Set b = NajdalszyX(segs, False, ra.High.X - TOL * mJ)
+    If b Is Nothing Then Exit Sub
+    rb = b.Range
+    krok = Point3dSubtract(ra.Low, rb.Low)
+    krokX = krok.X / mJ
+    If krokX < 10 * TOL Then
+        uwagi = uwagi & " | UWAGA: nie ustalono kroku skarpy"
+        Exit Sub
+    End If
+
+    ostX = -1E+300
+    For Each v In segs
+        Set e = v
+        r = e.Range
+        If RX(r.High.X) > xKon + TOL Then
+            m.RemoveElement e
+            usun = usun + 1
+        ElseIf RX(r.High.X) > ostX Then
+            ostX = RX(r.High.X)
+            Set ost = e
+        End If
+    Next
+    If ost Is Nothing Then Exit Sub
+
+    j = 1
+    Do While ostX + j * krokX <= xKon + TOL And j < 1000
+        Set c = ost.Clone
+        c.Move Point3dScale(krok, j)
+        m.AddElement c
+        dodaj = dodaj + 1
+        j = j + 1
+    Loop
+End Sub
+
+' Przesuwa ostatni s³upek z koñcem biegu, usuwa / dok³ada s³upki poœrednie.
+Private Sub DopasujSlupki(m As ModelReference, slupki As Collection, ByVal k As Long, d As Point3d, _
+                         ByRef usun As Long, ByRef dodaj As Long, ByRef uwagi As String)
+    Dim koniec As Element, a As Element, b As Element, ost As Element, e As Element, c As Element
+    Dim posr As New Collection, v As Variant
+    Dim rk As Range3d, ra As Range3d, rb As Range3d, r As Range3d
+    Dim krok As Point3d, krokX As Double, granica As Double, ostX As Double, j As Long
+
+    If slupki.Count < 3 Then Exit Sub
+    Set koniec = NajdalszyX(slupki, True)
+    For Each v In slupki
+        Set e = v
+        If Not e Is koniec Then posr.Add e
+    Next
+
+    ' krok s³upków poœrednich - z dwóch ostatnich we wzorcu
+    Set a = NajdalszyX(posr, True)
+    ra = a.Range
+    Set b = NajdalszyX(posr, True, ra.Low.X - TOL * mJ)
+    If Not b Is Nothing Then
+        rb = b.Range
+        krok = Point3dSubtract(ra.Low, rb.Low)
+        krokX = krok.X / mJ
+    End If
+
+    ' ostatni s³upek jedzie razem z koñcem biegu
+    rk = koniec.Range
+    granica = RX(rk.Low.X) + k * KROK_X - SLUPEK_MIN_ODSTEP
+    koniec.Move d
+    koniec.Rewrite
+
+    ostX = -1E+300
+    For Each v In posr
+        Set e = v
+        r = e.Range
+        If RX(r.Low.X) > granica Then
+            m.RemoveElement e
+            usun = usun + 1
+        ElseIf RX(r.Low.X) > ostX Then
+            ostX = RX(r.Low.X)
+            Set ost = e
+        End If
+    Next
+    If ost Is Nothing Then Exit Sub
+    If krokX < 10 * TOL Then
+        If k > 0 Then uwagi = uwagi & " | UWAGA: nie ustalono rozstawu s³upków"
+        Exit Sub
+    End If
+
+    j = 1
+    Do While ostX + j * krokX <= granica And j < 1000
+        Set c = ost.Clone
+        c.Move Point3dScale(krok, j)
+        m.AddElement c
+        dodaj = dodaj + 1
+        j = j + 1
+    Loop
+End Sub
+
+' Koniec pochwytu: POCHWYT_PRZED_KONCEM przed koñcem biegu, na tej samej pochy³ej.
+Private Sub UstawPochwyt(m As ModelReference, e As Element, ByVal xKon As Double, ByRef uwagi As String)
+    Dim p() As Point3d, i1 As Long, i2 As Long
+    Dim xNowy As Double, xMin As Double, spadek As Double, nowy As Element
+
+    p = e.AsLineElement.GetVertices()
+    i1 = LBound(p) + 1                                ' za³amanie (koniec poziomego odcinka)
+    i2 = LBound(p) + 2                                ' koniec pochwytu
+    If p(i2).X = p(i1).X Then Exit Sub
+    spadek = (p(i2).Z - p(i1).Z) / (p(i2).X - p(i1).X)
+
+    xNowy = xKon - POCHWYT_PRZED_KONCEM
+    xMin = RX(p(i1).X) + POCHWYT_MIN_SKOS
+    If xNowy < xMin Then
+        xNowy = xMin
+        If InStr(uwagi, "pochwyt skrócony") = 0 Then
+            uwagi = uwagi & " | pochwyt skrócony do minimum (0.15 m skosu)"
+        End If
+    End If
+
+    p(i2).X = mOX + xNowy * mJ
+    p(i2).Z = p(i1).Z + spadek * (p(i2).X - p(i1).X)
+
+    Set nowy = CreateLineElement2(e, p)
+    m.ReplaceElement e, nowy
+End Sub
+
+'==============================================================================
+' Rozpoznawanie elementów (wspó³rzêdne przeliczone na jednostki zapisu wzorca)
+'==============================================================================
+Private Function Klasa(e As Element) As String
+    Dim r As Range3d
+    Dim lx As Double, ly As Double, lz As Double, hx As Double, hy As Double, hz As Double
+    Dim cy As Double
+
+    Klasa = ""
+    If Not e.IsGraphical Then Exit Function
+    r = e.Range
+    lx = RX(r.Low.X): hx = RX(r.High.X)
+    ly = RY(r.Low.Y): hy = RY(r.High.Y)
+    lz = RZ(r.Low.Z): hz = RZ(r.High.Z)
+    cy = (ly + hy) / 2
+
+    Select Case e.Type
+        Case msdElementTypeCellHeader
+            If Abs(hx - lx - 3000) < 100 And Abs(hy - ly - 8000) < 100 And Abs(hz - lz - 1500) < 100 Then
+                Klasa = "stopien"
+            ElseIf cy > -8000 And cy < -5000 And lx > X_START Then
+                Klasa = "zakonczenie"
+            End If
+
+        Case msdElementTypeSolid
+            If Abs(hx - lx - 3000) < 100 And Abs(hy - ly - 3000) < 100 And Abs(hz - lz - 8000) < 200 _
+               And lx > X_START - TOL Then
+                Klasa = "slupek"
+            End If
+
+        Case msdElementTypeShape
+            If lx >= X_START - TOL Then
+                If ly >= SKARPA_L_Y1 - TOL And hy <= SKARPA_L_Y2 + TOL Then
+                    Klasa = "skarpaL"
+                ElseIf ly >= SKARPA_P_Y1 - TOL And hy <= SKARPA_P_Y2 + TOL Then
+                    Klasa = "skarpaP"
+                End If
+            End If
+
+        Case msdElementTypeLineString
+            If Abs(ly - POCHWYT_Y) < TOL And Abs(hy - POCHWYT_Y) < TOL And hx > X_START + 5150 Then
+                If e.AsLineElement.VerticesCount = 3 Then Klasa = "pochwyt"
+            End If
+
+        Case msdElementTypeLine, msdElementTypeEllipse
+            If Abs((lx + hx) / 2 - ZNACZNIK_X) < 200 And Abs(cy - ZNACZNIK_Y) < 300 Then
+                Klasa = "znacznik"
+            End If
+    End Select
+End Function
+
+'==============================================================================
+' Pomocnicze
+'==============================================================================
+Private Function Elementy(m As ModelReference) As Collection
+    Dim c As New Collection, ee As ElementEnumerator, kryt As New ElementScanCriteria
+    kryt.ExcludeNonGraphical
+    Set ee = m.Scan(kryt)
+    Do While ee.MoveNext
+        c.Add ee.Current
+    Loop
+    Set Elementy = c
+End Function
+
+' Element o najwiêkszym X (Low.X gdy uzyjLow, inaczej High.X), mniejszym ni¿ limit.
+Private Function NajdalszyX(col As Collection, ByVal uzyjLow As Boolean, _
+                            Optional ByVal limit As Double = 1E+300) As Element
+    Dim v As Variant, e As Element, r As Range3d, x As Double, best As Double
+    best = -1E+300
+    For Each v In col
+        Set e = v
+        r = e.Range
+        If uzyjLow Then x = r.Low.X Else x = r.High.X
+        If x > best And x < limit Then
+            best = x
+            Set NajdalszyX = e
+        End If
+    Next
+End Function
+
+Private Function ZnajdzModel(ByVal nazwa As String) As ModelReference
+    Dim m As ModelReference
+    For Each m In ActiveDesignFile.Models
+        If StrComp(m.Name, nazwa, vbTextCompare) = 0 Then
+            Set ZnajdzModel = m
+            Exit Function
+        End If
+    Next
+End Function
+
+Private Function LiczbaStopni(ByVal nazwa As String) As Long
+    Dim h As Double
+    h = Val(Split(Mid$(nazwa, Len(PREFIKS) + 1), " - ")(0))
+    LiczbaStopni = Int(h / 0.15 + 0.5)
+End Function
+
+Private Function Wektor(ByVal x As Double, ByVal y As Double, ByVal z As Double) As Point3d
+    Wektor = Point3dFromXYZ(x * mJ, y * mJ, z * mJ)
+End Function
+
+Private Function RX(ByVal x As Double) As Double
+    RX = (x - mOX) / mJ
+End Function
+
+Private Function RY(ByVal y As Double) As Double
+    RY = (y - mOY) / mJ
+End Function
+
+Private Function RZ(ByVal z As Double) As Double
+    RZ = (z - mOZ) / mJ
+End Function
+
+Private Sub Loguj(ByVal tekst As String)
+    mLog = mLog & tekst & vbCrLf
+End Sub
+
+Private Function SciezkaLogu() As String
+    Dim p As String
+    p = ActiveDesignFile.Path
+    If Len(p) > 0 And Right$(p, 1) <> "\" Then p = p & "\"
+    SciezkaLogu = p & "UzupelnijBiegi_log.txt"
+End Function
+
+Private Sub ZapiszLog()
+    Dim f As Integer
+    Debug.Print mLog
+    On Error Resume Next
+    f = FreeFile
+    Open SciezkaLogu() For Output As #f
+    Print #f, mLog
+    Close #f
+End Sub
