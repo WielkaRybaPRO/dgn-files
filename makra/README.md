@@ -82,6 +82,8 @@ w nazwie to długość biegu po skosie (n × 0.335 m), bez spocznika.
    - **`UsunWygenerowane`**: usuwa wszystko, co utworzyło makro (po opisie celi
      `auto: UzupelnijBiegi`), jeśli trzeba coś poprawić.
    - **`UtworzWszystkie`**: tworzy wszystkie brakujące cele. Istniejących nie rusza.
+   - **`ZrzutElementow`**: diagnostyka. Wypisuje wszystkie elementy aktywnej celi
+     (typ, rozpoznana klasa, zakres w metrach, poziom) do `UzupelnijBiegi_zrzut.txt`.
 6. Przejrzyj raport `UzupelnijBiegi_log.txt` (zapisuje się obok pliku `.cel`). Cele
    oznaczone „UWAGA” albo „sprawdź ręcznie” wymagają przejrzenia.
 
@@ -99,6 +101,8 @@ pod nową nazwą i dopasowuje do n stopni:
 | Słupki pośrednie | rozstaw 1.252 m jak we wzorcu, nie bliżej niż 0.40 m przed ostatnim słupkiem |
 | Pochwyty (dwie linie) | koniec 1.276 m przed końcem biegu, na tej samej pochyłej; przy bardzo krótkich biegach skos min. 0.15 m |
 | Znaczniki na X = 3.104 m | 15 zdublowanych par linia + okrąg, które są tylko we wzorcu; makro je usuwa |
+| Elementy stojące na słupku (np. rury, typ 106) | usuwane, przesuwane i kopiowane razem ze słupkiem |
+| Inne elementy na biegu | w całości za końcem biegu: usuwane; przechodzące przez koniec biegu: wypisane w raporcie do ręcznej poprawki |
 | Spocznik, słupki na spoczniku, opisy | bez zmian |
 
 Makro samo ustala jednostki i położenie układu na podstawie 65 stopni wzorca. Jeśli ich
