@@ -418,8 +418,9 @@ End Sub
 
 ' Koniec pochwytu: POCHWYT_PRZED_KONCEM przed koñcem biegu, na tej samej pochy³ej.
 Private Sub UstawPochwyt(m As ModelReference, e As Element, ByVal xKon As Double, ByRef uwagi As String)
-    Dim p() As Point3d, i1 As Long, i2 As Long
-    Dim xNowy As Double, xMin As Double, spadek As Double, nowy As Element
+    Dim p() As Point3d, q() As Point3d, i1 As Long, i2 As Long, idx As Long
+    Dim xNowy As Double, xMin As Double, spadek As Double
+    Dim nowyPkt As Point3d, staryPkt As Point3d
 
     p = e.AsLineElement.GetVertices()
     i1 = LBound(p) + 1                                ' za³amanie (koniec poziomego odcinka)
@@ -436,11 +437,22 @@ Private Sub UstawPochwyt(m As ModelReference, e As Element, ByVal xKon As Double
         End If
     End If
 
-    p(i2).X = mOX + xNowy * mJ
-    p(i2).Z = p(i1).Z + spadek * (p(i2).X - p(i1).X)
+    nowyPkt = p(i2)
+    nowyPkt.X = mOX + xNowy * mJ
+    nowyPkt.Z = p(i1).Z + spadek * (nowyPkt.X - p(i1).X)
 
-    Set nowy = CreateLineElement2(e, p)
-    m.ReplaceElement e, nowy
+    ' Zmiana ostatniego wierzcho³ka w miejscu. Indeks liczony od zera; jeœli
+    ' ModifyVertex liczy od jedynki, zmieni siê œrodkowy wierzcho³ek - wtedy
+    ' przywracamy go i zmieniamy w³aœciwy.
+    idx = i2 - LBound(p)
+    e.AsLineElement.ModifyVertex idx, nowyPkt
+    q = e.AsLineElement.GetVertices()
+    If Abs(q(UBound(q)).X - nowyPkt.X) > 0.001 * mJ Then
+        staryPkt = p(i1)
+        e.AsLineElement.ModifyVertex idx, staryPkt
+        e.AsLineElement.ModifyVertex idx + 1, nowyPkt
+    End If
+    e.Rewrite
 End Sub
 
 '==============================================================================
