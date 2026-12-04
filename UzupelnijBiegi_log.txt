@@ -1,0 +1,9 @@
+UzupelnijBiegi  4.12.2026 13:48:20
+Plik: C:\Users\p.kopacz\OneDrive - EGIS Group\Dzia³ konstrukcji\04_Programy\05_Microstation\92_LK86\celki\Schody_techniczne_LK86_spocznik150_skarpa.cel
+
+Kalibracja: 1 m = 1, jedn. roboczych
+
+Schody techniczne 0.300 - 0.670  (stopni: 2)  stopnie -63/+0, skarpa -192/+0, s³upki -15/+0, inne (np. rury s³upków) -15/+0, znaczniki -30 | pochwyt skrócony do minimum (0.15 m skosu) | do sprawdzenia: d³ugi element typu 106, X 0.300-21.027 m, Y 0.400-0.500 m | do sprawdzenia: d³ugi element typu 106, X 0.400-21.087 m, Y -0.675--0.625 m | do sprawdzenia: d³ugi element typu 106, X 0.400-21.087 m, Y -0.675--0.625 m | do sprawdzenia: d³ugi element typu 106, X 0.300-21.019 m, Y -0.500--0.400 m | krótki bieg - sprawdŸ rêcznie pochwyty i s³upki
+Schody techniczne 4.500 - 10.05  (stopni: 30)  stopnie -35/+0, skarpa -108/+0, s³upki -9/+0, inne (np. rury s³upków) -9/+0, znaczniki -30 | do sprawdzenia: d³ugi element typu 106, X 0.300-21.027 m, Y 0.400-0.500 m | do sprawdzenia: d³ugi element typu 106, X 0.400-21.087 m, Y -0.675--0.625 m | do sprawdzenia: d³ugi element typu 106, X 0.400-21.087 m, Y -0.675--0.625 m | do sprawdzenia: d³ugi element typu 106, X 0.300-21.019 m, Y -0.500--0.400 m
+Schody techniczne 11.25 - 25.13  (stopni: 75)  stopnie -0/+10, skarpa -0/+28, s³upki -0/+2, inne (np. rury s³upków) -0/+2, znaczniki -30 | do sprawdzenia: d³ugi element typu 106, X 0.300-21.027 m, Y 0.400-0.500 m | do sprawdzenia: d³ugi element typu 106, X 0.400-21.087 m, Y -0.675--0.625 m | do sprawdzenia: d³ugi element typu 106, X 0.400-21.087 m, Y -0.675--0.625 m | do sprawdzenia: d³ugi element typu 106, X 0.300-21.019 m, Y -0.500--0.400 m
+
