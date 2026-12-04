@@ -16,12 +16,16 @@ Attribute VB_Name = "UzupelnijBiegi"
 '      co najmniej 0.40 m przed ostatnim s³upkiem),
 '   5. ustawia koniec obu pochwytów 1.276 m przed koñcem biegu,
 '   6. usuwa zdublowane znaczniki (linia + okr¹g) na X = 3.104 m,
-'      które wystêpuj¹ tylko we wzorcu.
+'      które wystêpuj¹ tylko we wzorcu,
+'   7. elementy stoj¹ce na s³upku (np. rury) traktuje razem ze s³upkiem,
+'      pozosta³e elementy w ca³oœci za koñcem biegu usuwa, a przechodz¹ce
+'      przez koniec biegu wypisuje w raporcie.
 '
 ' Makra do uruchomienia (Narzêdzia > Makra > Uruchom / Alt+F8):
 '   UtworzTestowe     - tworzy 3 cele próbne (0.300, 4.500, 11.25)
 '   UtworzWszystkie   - tworzy wszystkie brakuj¹ce cele (istniej¹ce pomija)
 '   UsunWygenerowane  - usuwa wszystkie cele utworzone przez to makro
+'   ZrzutElementow    - lista elementów aktywnej celi (diagnostyka)
 '
 ' Raport: UzupelnijBiegi_log.txt w folderze otwartego pliku .cel.
 '==============================================================================
@@ -98,6 +102,41 @@ Public Sub UsunWygenerowane()
                "Nie uda³o siê usun¹æ: " & bledy & vbCrLf & _
                "(aktywnego modelu nie mo¿na usun¹æ - prze³¹cz siê na Default i powtórz)", vbExclamation
     End If
+End Sub
+
+' Zapisuje listê wszystkich elementów aktywnej celi (typ, rozpoznana klasa,
+' zakres w metrach wzglêdem pocz¹tku spocznika, poziom) do UzupelnijBiegi_zrzut.txt.
+Public Sub ZrzutElementow()
+    Dim wz As ModelReference, v As Variant, e As Element, r As Range3d
+    Dim i As Long, poziom As String, kl As String
+
+    Set wz = ZnajdzModel(WZORZEC)
+    If wz Is Nothing Then
+        MsgBox "Nie znaleziono celi wzorcowej """ & WZORZEC & """ (potrzebna do ustalenia uk³adu).", vbExclamation
+        Exit Sub
+    End If
+    mLog = "Zrzut elementów celi: " & ActiveModelReference.Name & "  " & Now & vbCrLf
+    If Not Kalibruj(wz) Then Exit Sub
+    Loguj "nr; typ; klasa; X od; X do; Y od; Y do; Z od; Z do [m]; poziom"
+
+    For Each v In Elementy(ActiveModelReference)
+        Set e = v
+        i = i + 1
+        r = e.Range
+        poziom = ""
+        On Error Resume Next
+        poziom = e.Level.Name
+        On Error GoTo 0
+        kl = Klasa(e)
+        If kl = "" Then kl = "-"
+        Loguj i & "; " & e.Type & "; " & kl & "; " & _
+              Metry(RX(r.Low.X)) & "; " & Metry(RX(r.High.X)) & "; " & _
+              Metry(RY(r.Low.Y)) & "; " & Metry(RY(r.High.Y)) & "; " & _
+              Metry(RZ(r.Low.Z)) & "; " & Metry(RZ(r.High.Z)) & "; " & poziom
+    Next
+
+    ZapiszLog "UzupelnijBiegi_zrzut.txt"
+    MsgBox "Zapisano " & i & " elementów do:" & vbCrLf & SciezkaLogu("UzupelnijBiegi_zrzut.txt"), vbInformation
 End Sub
 
 '==============================================================================
@@ -213,11 +252,12 @@ Private Sub UtworzBieg(wz As ModelReference, ByVal nazwa As String, ByVal n As L
     Dim k As Long, xKon As Double, d As Point3d
     Dim stopnie As New Collection, skL As New Collection, skP As New Collection
     Dim slupki As New Collection, pochwyty As New Collection
-    Dim zakonczenia As New Collection, znaczniki As New Collection
+    Dim zakonczenia As New Collection, znaczniki As New Collection, inne As New Collection
     Dim v As Variant, e As Element, c As Element, r As Range3d
-    Dim ost As Element, j As Long
+    Dim ost As Element, j As Long, wl() As Long, xKonWz As Double
+    Dim lx As Double, hx As Double, ly As Double, hy As Double
     Dim usStop As Long, doStop As Long, usSk As Long, doSk As Long
-    Dim usSl As Long, doSl As Long, usZn As Long
+    Dim usSl As Long, doSl As Long, usZn As Long, usIn As Long, doIn As Long
     Dim info As String, uwagi As String
 
     On Error GoTo Blad
@@ -241,7 +281,16 @@ Private Sub UtworzBieg(wz As ModelReference, ByVal nazwa As String, ByVal n As L
             Case "pochwyt": pochwyty.Add e
             Case "zakonczenie": zakonczenia.Add e
             Case "znacznik": znaczniki.Add e
+            Case Else: inne.Add e
         End Select
+    Next
+
+    ' pozosta³e elementy: przypisanie do s³upków (np. rury s³upków)
+    xKonWz = X_START + N_WZORCA * KROK_X
+    If inne.Count > 0 Then ReDim wl(1 To inne.Count) Else ReDim wl(0 To 0)
+    For j = 1 To inne.Count
+        Set e = inne(j)
+        wl(j) = SlupekDla(e, slupki)
     Next
 
     If stopnie.Count <> N_WZORCA Or slupki.Count < 3 Or pochwyty.Count <> 2 _
@@ -275,7 +324,7 @@ Private Sub UtworzBieg(wz As ModelReference, ByVal nazwa As String, ByVal n As L
     DopasujSkarpe m, skP, xKon, usSk, doSk, uwagi
 
     ' 3. S³upki i zakoñczenie balustrady
-    DopasujSlupki m, slupki, k, d, usSl, doSl, uwagi
+    DopasujSlupki m, slupki, inne, wl, k, d, usSl, doSl, usIn, doIn, uwagi
     For Each v In zakonczenia
         Set e = v
         e.Move d
@@ -297,6 +346,29 @@ Private Sub UtworzBieg(wz As ModelReference, ByVal nazwa As String, ByVal n As L
         Next
     End If
 
+    ' 6. Pozosta³e elementy na biegu (nieprzypisane do s³upków):
+    '    w ca³oœci za koñcem biegu -> usuñ; przechodz¹ce przez koniec -> do raportu
+    For j = 1 To inne.Count
+        If wl(j) = 0 Then
+            Set e = inne(j)
+            r = e.Range
+            lx = RX(r.Low.X): hx = RX(r.High.X): ly = RY(r.Low.Y): hy = RY(r.High.Y)
+            If ly > -20000 And hy < 15000 And lx >= X_START - TOL And hx <= xKonWz + 30000 Then
+                If lx > xKon + TOL Then
+                    m.RemoveElement e
+                    usIn = usIn + 1
+                ElseIf hx > xKon + TOL Then
+                    uwagi = uwagi & " | do sprawdzenia: element typu " & e.Type & _
+                            ", X " & Metry(lx) & "-" & Metry(hx) & " m, Y " & Metry(ly) & "-" & Metry(hy) & " m"
+                End If
+            ElseIf lx < X_START And hx > xKonWz - 30000 And hx <= xKonWz + 30000 _
+                   And ly > -20000 And hy < 15000 And k <> 0 Then
+                uwagi = uwagi & " | do sprawdzenia: d³ugi element typu " & e.Type & _
+                        ", X " & Metry(lx) & "-" & Metry(hx) & " m, Y " & Metry(ly) & "-" & Metry(hy) & " m"
+            End If
+        End If
+    Next
+
     If n <= KROTKI_BIEG Then
         uwagi = uwagi & " | krótki bieg - sprawdŸ rêcznie pochwyty i s³upki"
     End If
@@ -305,6 +377,7 @@ Private Sub UtworzBieg(wz As ModelReference, ByVal nazwa As String, ByVal n As L
            "  stopnie -" & usStop & "/+" & doStop & _
            ", skarpa -" & usSk & "/+" & doSk & _
            ", s³upki -" & usSl & "/+" & doSl & _
+           ", inne (np. rury s³upków) -" & usIn & "/+" & doIn & _
            ", znaczniki -" & usZn & uwagi
     Loguj info
     Exit Sub
@@ -358,63 +431,137 @@ Private Sub DopasujSkarpe(m As ModelReference, segs As Collection, ByVal xKon As
 End Sub
 
 ' Przesuwa ostatni s³upek z koñcem biegu, usuwa / dok³ada s³upki poœrednie.
-Private Sub DopasujSlupki(m As ModelReference, slupki As Collection, ByVal k As Long, d As Point3d, _
-                         ByRef usun As Long, ByRef dodaj As Long, ByRef uwagi As String)
-    Dim koniec As Element, a As Element, b As Element, ost As Element, e As Element, c As Element
-    Dim posr As New Collection, v As Variant
-    Dim rk As Range3d, ra As Range3d, rb As Range3d, r As Range3d
-    Dim krok As Point3d, krokX As Double, granica As Double, ostX As Double, j As Long
+' Elementy przypisane do s³upka (wl(j) = numer s³upka, np. rury) id¹ razem z nim.
+Private Sub DopasujSlupki(m As ModelReference, slupki As Collection, inne As Collection, wl() As Long, _
+                         ByVal k As Long, d As Point3d, ByRef usun As Long, ByRef dodaj As Long, _
+                         ByRef usunInne As Long, ByRef dodajInne As Long, ByRef uwagi As String)
+    Dim n As Long, i As Long, j As Long, s As Long
+    Dim iKon As Long, iOst As Long, iPrz As Long
+    Dim x() As Double, usuniety() As Boolean
+    Dim e As Element, c As Element, r As Range3d, ra As Range3d, rb As Range3d
+    Dim krok As Point3d, krokX As Double, granica As Double
 
-    If slupki.Count < 3 Then Exit Sub
-    Set koniec = NajdalszyX(slupki, True)
-    For Each v In slupki
-        Set e = v
-        If Not e Is koniec Then posr.Add e
+    n = slupki.Count
+    If n < 3 Then Exit Sub
+    ReDim x(1 To n): ReDim usuniety(1 To n)
+    For i = 1 To n
+        Set e = slupki(i)
+        r = e.Range
+        x(i) = RX(r.Low.X)
     Next
 
-    ' krok s³upków poœrednich - z dwóch ostatnich we wzorcu
-    Set a = NajdalszyX(posr, True)
-    ra = a.Range
-    Set b = NajdalszyX(posr, True, ra.Low.X - TOL * mJ)
-    If Not b Is Nothing Then
-        rb = b.Range
+    ' ostatni s³upek (iKon), ostatni (iOst) i przedostatni (iPrz) poœredni
+    iKon = 1
+    For i = 2 To n
+        If x(i) > x(iKon) Then iKon = i
+    Next
+    For i = 1 To n
+        If i <> iKon Then
+            If iOst = 0 Then
+                iOst = i
+            ElseIf x(i) > x(iOst) Then
+                iOst = i
+            End If
+        End If
+    Next
+    For i = 1 To n
+        If i <> iKon And i <> iOst And x(i) < x(iOst) - TOL Then
+            If iPrz = 0 Then
+                iPrz = i
+            ElseIf x(i) > x(iPrz) Then
+                iPrz = i
+            End If
+        End If
+    Next
+    If iPrz > 0 Then
+        Set e = slupki(iOst): ra = e.Range
+        Set e = slupki(iPrz): rb = e.Range
         krok = Point3dSubtract(ra.Low, rb.Low)
         krokX = krok.X / mJ
     End If
 
-    ' ostatni s³upek jedzie razem z koñcem biegu
-    rk = koniec.Range
-    granica = RX(rk.Low.X) + k * KROK_X - SLUPEK_MIN_ODSTEP
-    koniec.Move d
-    koniec.Rewrite
-
-    ostX = -1E+300
-    For Each v In posr
-        Set e = v
-        r = e.Range
-        If RX(r.Low.X) > granica Then
-            m.RemoveElement e
-            usun = usun + 1
-        ElseIf RX(r.Low.X) > ostX Then
-            ostX = RX(r.Low.X)
-            Set ost = e
+    ' ostatni s³upek (z przypisanymi elementami) jedzie razem z koñcem biegu
+    granica = x(iKon) + k * KROK_X - SLUPEK_MIN_ODSTEP
+    Set e = slupki(iKon)
+    e.Move d
+    e.Rewrite
+    For j = 1 To inne.Count
+        If wl(j) = iKon Then
+            Set e = inne(j)
+            e.Move d
+            e.Rewrite
         End If
     Next
-    If ost Is Nothing Then Exit Sub
+
+    ' s³upki poœrednie za blisko ostatniego / za koñcem
+    iOst = 0
+    For i = 1 To n
+        If i <> iKon Then
+            If x(i) > granica Then
+                Set e = slupki(i)
+                m.RemoveElement e
+                usuniety(i) = True
+                usun = usun + 1
+                For j = 1 To inne.Count
+                    If wl(j) = i Then
+                        Set e = inne(j)
+                        m.RemoveElement e
+                        usunInne = usunInne + 1
+                    End If
+                Next
+            ElseIf iOst = 0 Then
+                iOst = i
+            ElseIf x(i) > x(iOst) Then
+                iOst = i
+            End If
+        End If
+    Next
+    If iOst = 0 Then Exit Sub
     If krokX < 10 * TOL Then
         If k > 0 Then uwagi = uwagi & " | UWAGA: nie ustalono rozstawu s³upków"
         Exit Sub
     End If
 
-    j = 1
-    Do While ostX + j * krokX <= granica And j < 1000
-        Set c = ost.Clone
-        c.Move Point3dScale(krok, j)
+    ' dok³adanie s³upków poœrednich (bieg d³u¿szy ni¿ wzorzec)
+    s = 1
+    Do While x(iOst) + s * krokX <= granica And s < 1000
+        Set e = slupki(iOst)
+        Set c = e.Clone
+        c.Move Point3dScale(krok, s)
         m.AddElement c
         dodaj = dodaj + 1
-        j = j + 1
+        For j = 1 To inne.Count
+            If wl(j) = iOst Then
+                Set e = inne(j)
+                Set c = e.Clone
+                c.Move Point3dScale(krok, s)
+                m.AddElement c
+                dodajInne = dodajInne + 1
+            End If
+        Next
+        s = s + 1
     Loop
 End Sub
+
+' Numer s³upka, na którym stoi element (rzut œrodka elementu w obrysie s³upka
+' powiêkszonym o 0.10 m), albo 0. D³ugie elementy (> 0.40 m w X) nie s¹ przypisywane.
+Private Function SlupekDla(e As Element, slupki As Collection) As Long
+    Dim r As Range3d, rs As Range3d, s As Element, i As Long
+    Dim cx As Double, cy As Double
+    r = e.Range
+    If RX(r.High.X) - RX(r.Low.X) > 4000 Then Exit Function
+    cx = RX((r.Low.X + r.High.X) / 2)
+    cy = RY((r.Low.Y + r.High.Y) / 2)
+    For i = 1 To slupki.Count
+        Set s = slupki(i)
+        rs = s.Range
+        If cx >= RX(rs.Low.X) - 1000 And cx <= RX(rs.High.X) + 1000 And _
+           cy >= RY(rs.Low.Y) - 1000 And cy <= RY(rs.High.Y) + 1000 Then
+            SlupekDla = i
+            Exit Function
+        End If
+    Next
+End Function
 
 ' Koniec pochwytu: POCHWYT_PRZED_KONCEM przed koñcem biegu, na tej samej pochy³ej.
 Private Sub UstawPochwyt(m As ModelReference, e As Element, ByVal xKon As Double, ByRef uwagi As String)
@@ -571,19 +718,24 @@ Private Sub Loguj(ByVal tekst As String)
     mLog = mLog & tekst & vbCrLf
 End Sub
 
-Private Function SciezkaLogu() As String
+Private Function SciezkaLogu(Optional ByVal plik As String = "UzupelnijBiegi_log.txt") As String
     Dim p As String
     p = ActiveDesignFile.Path
     If Len(p) > 0 And Right$(p, 1) <> "\" Then p = p & "\"
-    SciezkaLogu = p & "UzupelnijBiegi_log.txt"
+    SciezkaLogu = p & plik
 End Function
 
-Private Sub ZapiszLog()
+' Wartoœæ w jednostkach zapisu wzorca (10000 = 1 m) jako tekst w metrach.
+Private Function Metry(ByVal v As Double) As String
+    Metry = Replace(Format(v / 10000, "0.000"), ",", ".")
+End Function
+
+Private Sub ZapiszLog(Optional ByVal plik As String = "UzupelnijBiegi_log.txt")
     Dim f As Integer
     Debug.Print mLog
     On Error Resume Next
     f = FreeFile
-    Open SciezkaLogu() For Output As #f
+    Open SciezkaLogu(plik) For Output As #f
     Print #f, mLog
     Close #f
 End Sub
