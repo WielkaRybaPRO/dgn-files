@@ -1,4 +1,55 @@
-# Makro UzupelnijBiegi (MicroStation CONNECT)
+# Makra do bibliotek schodów (MicroStation CONNECT)
+
+| Plik | Do czego |
+|---|---|
+| `UzupelnijBiegi.bas` | dorabia brakujące biegi w bibliotece ze spocznikiem 150 |
+| `ZamienStopnieV3.bas` | podmienia stopnie w v3, żeby w rzucie z góry była jedna krawędź stopnia |
+
+Oba pliki importuje się tak samo: w edytorze VBA File > Import File…. Pliki są w
+kodowaniu Windows-1250, żeby polskie znaki w komunikatach wyświetlały się poprawnie.
+Jeśli makro nie działa, w edytorze VBA wybierz **Debug > Compile VBAProject**.
+Pokaże komunikat i podświetli linię z błędem.
+
+---
+
+## ZamienStopnieV3
+
+Stopnie w `Schody_techniczne_v3_LK85.cel` to bryły 0.40 × 0.80 × 0.20 m ustawione
+co 0.30 m w poziomie i 0.15 m w pionie. Kolejne zachodzą na siebie o 0.10 m, więc
+w rzucie z góry widać dwie krawędzie na stopień. Makro zamienia każdą taką bryłę na
+stopień z biblioteki ze spocznikiem (cela Parasolid 0.30 × 0.80 × 0.15 m z celi
+`Schody techniczne 9.750 - 21.78`). Nowe stopnie stykają się, więc w rzucie widać
+jedną krawędź.
+
+Uruchomienie:
+
+1. Otwórz `Schody_techniczne_v3_LK85.cel`. Plik ze spocznikiem musi leżeć w tym samym
+   folderze, inaczej makro zapyta o ścieżkę. Jest otwierany tylko do odczytu.
+2. Uruchom **`ZamienStopnie`** i odpowiedz na trzy pytania:
+   - **zakres**: 1 = zaznaczone stopnie w aktywnej celi, 2 = wszystkie stopnie
+     w aktywnej celi, 3 = wszystkie cele `Schody techniczne …` w pliku;
+   - **punkt odniesienia**: ten punkt starego i ten sam punkt nowego stopnia zostaną
+     nałożone:
+     1. górna krawędź przednia (nosek, strona w dół biegu)
+     2. górna krawędź tylna
+     3. dolna krawędź przednia
+     4. dolna krawędź tylna
+     5. środek górnej powierzchni
+     6. środek bryły
+   - **przesunięcie** dX dY dZ w metrach (X w dół biegu, Z w górę), domyślnie `0 0 0`.
+3. Raport zapisuje się do `ZamienStopnieV3_log.txt` obok pliku.
+
+Różne punkty dla różnych stopni: zaznacz wybrane stopnie, uruchom z zakresem 1
+i wybierz punkt. Potem powtórz dla kolejnej grupy.
+
+Przy punktach 1, 2 i 5 górne powierzchnie nowych stopni leżą na tej samej wysokości
+co w v3. Przy punktach 3 i 4 są niżej o 0.05 m, bo nowy stopień ma 0.15 m wysokości,
+a stary 0.20 m. Każdy stopień w v3 ma swój zamiennik, a w v3 brył jest o jedną więcej
+niż stopni: bieg 0.900 ma 7 brył, w tym górną na poziomie wejścia.
+
+---
+
+## UzupelnijBiegi
 
 Makro `UzupelnijBiegi.bas` uzupełnia bibliotekę
 `Schody_techniczne_LK86_spocznik150_skarpa.cel` o biegi z listy w
