@@ -102,6 +102,7 @@ pod nową nazwą i dopasowuje do n stopni:
 | Pochwyty (dwie linie) | koniec 1.276 m przed końcem biegu, na tej samej pochyłej; przy bardzo krótkich biegach skos min. 0.15 m |
 | Znaczniki na X = 3.104 m | 15 zdublowanych par linia + okrąg, które są tylko we wzorcu; makro je usuwa |
 | Elementy stojące na słupku (np. rury, typ 106) | usuwane, przesuwane i kopiowane razem ze słupkiem |
+| Policzki (2 szt., przekrój 0.10 × 0.40 m) i rury pochwytów (2 szt., Ø 5 cm) | budowane od nowa jako bryły wyciągnięte po ścieżce: poziomy odcinek nad spocznikiem + pochyły wzdłuż biegu; początek, przekrój i załamanie jak we wzorcu, koniec przesunięty o tyle stopni, o ile bieg jest krótszy lub dłuższy; stare bryły są usuwane |
 | Inne elementy na biegu | w całości za końcem biegu: usuwane; przechodzące przez koniec biegu: wypisane w raporcie do ręcznej poprawki |
 | Spocznik, słupki na spoczniku, opisy | bez zmian |
 
@@ -112,6 +113,29 @@ Sprawdzone na danych: po przycięciu wzorca do wysokości istniejących cel stop
 skarpa i pochwyty zgadzają się z poprawnymi celami 1:1, a ostatni słupek różni się
 o kilka milimetrów. Samego makra nie dało się uruchomić poza MicroStation, więc
 pierwsze uruchomienie zrób na `UtworzTestowe`.
+
+### Policzki i rury pochwytów
+
+Makro Excel `Kopiowanie celek_v3.xlsm`, którym powstawały cele, tworzyło te bryły
+poleceniem `CONSTRUCT SOLID ALONG` (profil + ścieżka; znaczniki `OZN2` = 21–27).
+Takiej bryły nie da się przesunąć ani rozciągnąć bez zniekształcenia odcinka nad
+spocznikiem, dlatego `UzupelnijBiegi` buduje ją od nowa:
+
+- kształt odczytuje z zakresu bryły we wzorcu (spadek 0.15/0.30, koniec odcięty
+  prostopadle do skosu). We wzorcu załamanie rur wypada na X = 1.50 m, a policzków
+  na X = 1.29–1.30 m;
+- koniec przesuwa razem z końcem biegu (we wzorcu policzki kończą się 0.02–0.03 m,
+  a rury 0.09 m za końcem biegu);
+- bryłę tworzy metodą `SmartSolid.SweepProfileAlongPath`. Gdyby była niedostępna,
+  wysyła polecenie `CONSTRUCT SOLID ALONG`, tak jak makro Excel;
+- nową bryłę dosuwa do miejsca starej, przypisuje jej poziom, kolor, styl i grubość
+  linii starej bryły, a starą usuwa;
+- jeśli koniec nowej bryły różni się od oczekiwanego o więcej niż 5 mm, wpisuje
+  ostrzeżenie do raportu.
+
+Reguły z makra Excel (znaczniki `OZN` 1–5 na elementach celi `Celka startowa`)
+zgadzają się z regułami makra. Koniec pochwytów X = 0.224 + 2·H (H = wysokość) to
+dokładnie „1.276 m przed końcem biegu”.
 
 ## Uwagi o istniejących plikach (makro ich nie poprawia)
 

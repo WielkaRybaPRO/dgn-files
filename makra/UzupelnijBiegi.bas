@@ -19,7 +19,12 @@ Attribute VB_Name = "UzupelnijBiegi"
 '      które wystêpuj¹ tylko we wzorcu,
 '   7. elementy stoj¹ce na s³upku (np. rury) traktuje razem ze s³upkiem,
 '      pozosta³e elementy w ca³oœci za koñcem biegu usuwa, a przechodz¹ce
-'      przez koniec biegu wypisuje w raporcie.
+'      przez koniec biegu wypisuje w raporcie,
+'   8. policzki (2 szt.) i rury pochwytów (2 szt.) buduje od nowa - tak jak
+'      makro Excel "Kopiowanie celek_v3.xlsm" - jako bry³y wyci¹gniête po
+'      œcie¿ce (poziomy odcinek nad spocznikiem + pochy³y wzd³u¿ biegu).
+'      Przekrój, pocz¹tek i za³amanie odczytuje z bry³ wzorca, koniec
+'      przesuwa razem z koñcem biegu. Stare bry³y usuwa.
 '
 ' Makra do uruchomienia (Narzêdzia > Makra > Uruchom / Alt+F8):
 '   UtworzTestowe     - tworzy 3 cele próbne (0.300, 4.500, 11.25)
@@ -55,6 +60,9 @@ Private Const ZNACZNIK_X As Double = 31043
 Private Const ZNACZNIK_Y As Double = 9000
 Private Const TOL As Double = 20
 Private Const KROTKI_BIEG As Long = 6             ' do tylu stopni: ostrze¿enie w raporcie
+Private Const POLICZEK_H As Double = 4000         ' wysokoœæ przekroju policzka 0.40 m (profil 0.10 x 0.40)
+Private Const RURA_MAX_SZER As Double = 700       ' wê¿sza bry³a = rura pochwytu (fi 5 cm)
+Private Const BRYLA_TOL As Double = 50            ' dopuszczalna odchy³ka nowej bry³y (5 mm)
 
 ' ---- Stan --------------------------------------------------------------------
 Private mJ As Double                              ' jednostki robocze na 1 jednostkê zapisu
@@ -258,6 +266,7 @@ Private Sub UtworzBieg(wz As ModelReference, ByVal nazwa As String, ByVal n As L
     Dim lx As Double, hx As Double, ly As Double, hy As Double
     Dim usStop As Long, doStop As Long, usSk As Long, doSk As Long
     Dim usSl As Long, doSl As Long, usZn As Long, usIn As Long, doIn As Long
+    Dim lz As Double, hz As Double, bryly As Long
     Dim info As String, uwagi As String
 
     On Error GoTo Blad
@@ -353,6 +362,7 @@ Private Sub UtworzBieg(wz As ModelReference, ByVal nazwa As String, ByVal n As L
             Set e = inne(j)
             r = e.Range
             lx = RX(r.Low.X): hx = RX(r.High.X): ly = RY(r.Low.Y): hy = RY(r.High.Y)
+            lz = RZ(r.Low.Z): hz = RZ(r.High.Z)
             If ly > -20000 And hy < 15000 And lx >= X_START - TOL And hx <= xKonWz + 30000 Then
                 If lx > xKon + TOL Then
                     m.RemoveElement e
@@ -363,8 +373,13 @@ Private Sub UtworzBieg(wz As ModelReference, ByVal nazwa As String, ByVal n As L
                 End If
             ElseIf lx < X_START And hx > xKonWz - 30000 And hx <= xKonWz + 30000 _
                    And ly > -20000 And hy < 15000 And k <> 0 Then
-                uwagi = uwagi & " | do sprawdzenia: d³ugi element typu " & e.Type & _
-                        ", X " & Metry(lx) & "-" & Metry(hx) & " m, Y " & Metry(ly) & "-" & Metry(hy) & " m"
+                ' 7. Policzek / rura pochwytu: w¹ska bry³a schodz¹ca wzd³u¿ ca³ego biegu
+                If e.Type = 106 And hy - ly <= 1500 And hz - lz > 50000 Then
+                    If PrzebudujBryle(m, e, k, uwagi) Then bryly = bryly + 1
+                Else
+                    uwagi = uwagi & " | do sprawdzenia: d³ugi element typu " & e.Type & _
+                            ", X " & Metry(lx) & "-" & Metry(hx) & " m, Y " & Metry(ly) & "-" & Metry(hy) & " m"
+                End If
             End If
         End If
     Next
@@ -378,7 +393,8 @@ Private Sub UtworzBieg(wz As ModelReference, ByVal nazwa As String, ByVal n As L
            ", skarpa -" & usSk & "/+" & doSk & _
            ", s³upki -" & usSl & "/+" & doSl & _
            ", inne (np. rury s³upków) -" & usIn & "/+" & doIn & _
-           ", znaczniki -" & usZn & uwagi
+           ", znaczniki -" & usZn & _
+           ", policzki i rury pochwytów przebudowane: " & bryly & uwagi
     Loguj info
     Exit Sub
 
@@ -602,6 +618,196 @@ Private Sub UstawPochwyt(m As ModelReference, e As Element, ByVal xKon As Double
     e.Rewrite
 End Sub
 
+'------------------------------------------------------------------------------
+' Policzek (przekrój 0.10 x 0.40, œcie¿ka po górnej krawêdzi) lub rura pochwytu
+' (fi 5 cm, œcie¿ka po osi). W makrze Excel "Kopiowanie celek_v3.xlsm" powstawa³y
+' poleceniem CONSTRUCT SOLID ALONG (profil + œcie¿ka), dlatego nie da siê ich
+' przesun¹æ ani rozci¹gn¹æ - trzeba je wyci¹gn¹æ od nowa.
+'
+' Kszta³t odczytany z zakresu starej bry³y (spadek 0.15/0.30):
+'   pocz¹tek X = Low.X, góra odcinka poziomego = High.Z,
+'   koniec na pochy³ej (odciêty prostopadle) -> High.X i Low.Z,
+'   st¹d po³o¿enie za³amania. Nowy koniec = stary + k stopni.
+'------------------------------------------------------------------------------
+Private Function PrzebudujBryle(m As ModelReference, stary As Element, ByVal k As Long, _
+                                ByRef uwagi As String) As Boolean
+    Dim r As Range3d, nr As Range3d
+    Dim lx As Double, hx As Double, ly As Double, hy As Double, lz As Double, hz As Double
+    Dim s As Double, sn As Double, cs As Double
+    Dim yc As Double, rr As Double, zh As Double, xe As Double, ze As Double, xk As Double
+    Dim rura As Boolean, opis As String
+    Dim pts() As Point3d, prof() As Point3d
+    Dim sciezka As Element, profil As Element, wynik As Element, obrot As Matrix3d
+    Dim opisBledu As String
+
+    On Error GoTo Blad
+    r = stary.Range
+    lx = RX(r.Low.X): hx = RX(r.High.X)
+    ly = RY(r.Low.Y): hy = RY(r.High.Y)
+    lz = RZ(r.Low.Z): hz = RZ(r.High.Z)
+
+    s = KROK_Z / KROK_X
+    cs = 1 / Sqr(1 + s * s)
+    sn = s * cs
+    yc = (ly + hy) / 2
+    rura = (hy - ly < RURA_MAX_SZER)
+
+    If rura Then
+        opis = "rura pochwytu"
+        rr = (hy - ly) / 2
+        zh = hz - rr                                  ' oœ odcinka poziomego
+        xe = hx - rr * sn                             ' œrodek koñca
+        ze = lz + rr * cs
+    Else
+        opis = "policzek"
+        zh = hz                                       ' górna krawêdŸ odcinka poziomego
+        xe = hx                                       ' górny naro¿nik koñca
+        ze = lz + POLICZEK_H * cs
+    End If
+    xk = xe - (zh - ze) / s                           ' za³amanie
+    opis = opis & " Y " & Metry(ly) & "-" & Metry(hy) & " m"
+
+    If xk <= lx + TOL Or xk >= xe - TOL Then
+        uwagi = uwagi & " | do sprawdzenia: " & opis & " - nieoczekiwany kszta³t, nie zmieniono"
+        Exit Function
+    End If
+
+    xe = xe + k * KROK_X
+    ze = ze - k * KROK_Z
+    If xe < xk + TOL Then
+        uwagi = uwagi & " | do sprawdzenia: " & opis & " - bieg za krótki, nie zmieniono"
+        Exit Function
+    End If
+
+    ReDim pts(0 To 2)
+    pts(0) = PunktW(lx, yc, zh)
+    pts(1) = PunktW(xk, yc, zh)
+    pts(2) = PunktW(xe, yc, ze)
+    Set sciezka = CreateLineElement1(Nothing, pts)
+
+    If rura Then
+        ' okr¹g w p³aszczyŸnie YZ (prostopadle do poziomego odcinka)
+        obrot = Matrix3dFromRowValues(0, 0, 1, 0, 1, 0, -1, 0, 0)
+        Set profil = CreateEllipseElement2(Nothing, pts(0), rr * mJ, rr * mJ, obrot)
+    Else
+        ReDim prof(0 To 3)
+        prof(0) = PunktW(lx, ly, zh)
+        prof(1) = PunktW(lx, hy, zh)
+        prof(2) = PunktW(lx, hy, zh - POLICZEK_H)
+        prof(3) = PunktW(lx, ly, zh - POLICZEK_H)
+        Set profil = CreateShapeElement1(Nothing, prof)
+    End If
+
+    Set wynik = Wyciagnij(m, profil, sciezka)
+    If wynik Is Nothing Then
+        uwagi = uwagi & " | B£¥D: " & opis & " - nie uda³o siê wyci¹gn¹æ bry³y po œcie¿ce, stara bry³a zosta³a"
+        Exit Function
+    End If
+
+    ' Dosuniêcie do po³o¿enia starej bry³y (pocz¹tek, bok, góra) - niezale¿nie
+    ' od tego, czy MicroStation zostawi³ bry³ê przy profilu, czy przy œcie¿ce.
+    nr = wynik.Range
+    wynik.Move Point3dFromXYZ(r.Low.X - nr.Low.X, r.Low.Y - nr.Low.Y, r.High.Z - nr.High.Z)
+
+    On Error Resume Next
+    wynik.Level = stary.Level
+    wynik.Color = stary.Color
+    wynik.LineStyle = stary.LineStyle
+    wynik.LineWeight = stary.LineWeight
+    wynik.Class = stary.Class
+    wynik.GraphicGroup = stary.GraphicGroup
+    Err.Clear
+    wynik.Rewrite
+    If Err.Number <> 0 Then
+        uwagi = uwagi & " | B£¥D: " & opis & " - nie zapisano nowej bry³y (" & Err.Description & ")"
+        Exit Function
+    End If
+    On Error GoTo Blad
+
+    nr = wynik.Range
+    If Abs(RX(nr.High.X) - (hx + k * KROK_X)) > BRYLA_TOL Or _
+       Abs(RZ(nr.Low.Z) - (lz - k * KROK_Z)) > BRYLA_TOL Then
+        uwagi = uwagi & " | do sprawdzenia: " & opis & " - koniec nowej bry³y X " & Metry(RX(nr.High.X)) & _
+                " / Z " & Metry(RZ(nr.Low.Z)) & " m, oczekiwano X " & Metry(hx + k * KROK_X) & _
+                " / Z " & Metry(lz - k * KROK_Z) & " m"
+    End If
+
+    m.RemoveElement stary
+    PrzebudujBryle = True
+    Exit Function
+
+Blad:
+    opisBledu = Err.Description
+    uwagi = uwagi & " | B£¥D: " & opis & " - " & opisBledu & " (sprawdŸ celê)"
+End Function
+
+' Bry³a z profilu przeci¹gniêtego po œcie¿ce, dodana do modelu m.
+' Najpierw przez API (SmartSolid.SweepProfileAlongPath), a gdyby ta metoda
+' by³a niedostêpna - poleceniem CONSTRUCT SOLID ALONG jak w makrze Excel.
+Private Function Wyciagnij(m As ModelReference, profil As Element, sciezka As Element) As Element
+    Dim ss As Object, wynik As Element
+
+    On Error Resume Next
+    Set ss = SmartSolid
+    Set wynik = ss.SweepProfileAlongPath(profil, sciezka)
+    If Err.Number = 0 And Not wynik Is Nothing Then
+        Err.Clear
+        m.AddElement wynik
+        If Err.Number = 0 Then
+            Set Wyciagnij = wynik
+            Exit Function
+        End If
+    End If
+    Err.Clear
+    On Error GoTo 0
+
+    Set Wyciagnij = WyciagnijPoleceniem(m, profil, sciezka)
+End Function
+
+' Wariant z makra Excel: œcie¿ka i profil w modelu, polecenie CONSTRUCT SOLID ALONG,
+' klik w œcie¿kê, klik w profil, akceptacja. Œcie¿ka le¿y 1 m obok profilu
+' (jak we wzorcu), ¿eby klikniêcia trafia³y w ró¿ne elementy; bry³a powstaje
+' przy profilu. Elementy pomocnicze s¹ potem usuwane.
+Private Function WyciagnijPoleceniem(m As ModelReference, profil As Element, sciezka As Element) As Element
+    Dim v() As Point3d, pSc As Point3d, pPr As Point3d, ost As Element, r As Range3d
+
+    On Error GoTo Blad
+    sciezka.Move Wektor(0, 10000, 0)
+    m.AddElement sciezka
+    m.AddElement profil
+    If StrComp(ActiveModelReference.Name, m.Name, vbTextCompare) <> 0 Then m.Activate
+
+    v = sciezka.AsLineElement.GetVertices()
+    pSc = v(LBound(v) + 1)
+    r = profil.Range
+    pPr = Point3dFromXYZ(r.Low.X, (r.Low.Y + r.High.Y) / 2, r.High.Z)
+
+    CommandState.StartDefaultCommand
+    CadInputQueue.SendKeyin "CONSTRUCT SOLID ALONG"
+    CadInputQueue.SendDataPoint pSc, 1
+    CadInputQueue.SendDataPoint pPr, 1
+    CadInputQueue.SendDataPoint Point3dAdd(pPr, Wektor(10000, 10000, 10000)), 1
+    CommandState.StartDefaultCommand
+
+    Set ost = m.GetLastValidGraphicalElement
+    If Not ost Is Nothing Then
+        Select Case ost.Type
+            Case msdElementTypeLine, msdElementTypeLineString, msdElementTypeShape, msdElementTypeEllipse
+                Set ost = Nothing                     ' nic nie powsta³o
+        End Select
+    End If
+
+    On Error Resume Next
+    m.RemoveElement sciezka
+    m.RemoveElement profil
+    On Error GoTo 0
+    Set WyciagnijPoleceniem = ost
+    Exit Function
+
+Blad:
+    Set WyciagnijPoleceniem = Nothing
+End Function
+
 '==============================================================================
 ' Rozpoznawanie elementów (wspó³rzêdne przeliczone na jednostki zapisu wzorca)
 '==============================================================================
@@ -700,6 +906,11 @@ End Function
 
 Private Function Wektor(ByVal x As Double, ByVal y As Double, ByVal z As Double) As Point3d
     Wektor = Point3dFromXYZ(x * mJ, y * mJ, z * mJ)
+End Function
+
+' Punkt w jednostkach roboczych z wspó³rzêdnych w jednostkach zapisu wzorca.
+Private Function PunktW(ByVal x As Double, ByVal y As Double, ByVal z As Double) As Point3d
+    PunktW = Point3dFromXYZ(mOX + x * mJ, mOY + y * mJ, mOZ + z * mJ)
 End Function
 
 Private Function RX(ByVal x As Double) As Double
