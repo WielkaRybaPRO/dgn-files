@@ -4,11 +4,68 @@
 |---|---|
 | `UzupelnijBiegi.bas` | dorabia brakujące biegi w bibliotece ze spocznikiem 150 |
 | `ZamienStopnieV3.bas` | podmienia stopnie w v3, żeby w rzucie z góry była jedna krawędź stopnia |
+| `GeneratorSchodow.bas` | panel w Excelu (`Kopiowanie celek_v3.xlsm`) do generowania cel schodów: wszystkie parametry w jednym arkuszu |
 
-Oba pliki importuje się tak samo: w edytorze VBA File > Import File…. Pliki są w
+Wszystkie pliki importuje się tak samo: w edytorze VBA File > Import File…. Pliki są w
 kodowaniu Windows-1250, żeby polskie znaki w komunikatach wyświetlały się poprawnie.
 Jeśli makro nie działa, w edytorze VBA wybierz **Debug > Compile VBAProject**.
 Pokaże komunikat i podświetli linię z błędem.
+
+---
+
+## GeneratorSchodow (Excel)
+
+Nowy interfejs do makra z `Kopiowanie celek_v3.xlsm`. Nie trzeba już ręcznie
+wpisywać listy Nazwa / Z / X ani szukać stałych w kodzie: wszystkie parametry
+schodów ustawia się w jednym arkuszu **„Generator schodów”**. Stare makra
+`schody_techniczne` i `schody_ewakuacyjne` (Module1) zostają bez zmian i nadal działają.
+
+### Instalacja (raz)
+
+1. Otwórz `Kopiowanie celek_v3.xlsm` w Excelu, naciśnij Alt+F11.
+2. File > Import File… > `makra/GeneratorSchodow.bas`.
+3. Debug > Compile VBAProject. Jeśli nie ma błędu, zamknij edytor.
+4. Alt+F8 > **`UtworzPanelSchodow`** > Uruchom. Powstaje arkusz „Generator schodów”.
+5. Zapisz skoroszyt (.xlsm).
+
+### Panel
+
+U góry są trzy przyciski: **Wczytaj ustawienia typu**, **Przelicz listę**, **Generuj cele**.
+Po lewej są parametry (żółte pola, każde z opisem), po prawej lista cel do utworzenia.
+
+| Sekcja | Pola |
+|---|---|
+| 1. Typ i celka startowa | typ schodów z listy (techniczne / techniczne skarpa 1:1.5 / ewakuacyjne / własne), nazwa celki startowej (puste = aktywna w MicroStation) |
+| 2. Geometria biegu | wysokość i głębokość stopnia, liczba stopni od–do i co ile, X i Z przy 0 stopniach, spocznik co ile stopni i jego długość |
+| 3. Nazwy cel | wzór nazwy z polami `{H}` (wysokość), `{L}` (długość po skosie), `{N}` (liczba stopni), format liczb dla `{H}` i `{L}`, długość stopnia po skosie, długość stała, zaokrąglenie L |
+| 4. Akcje OZN 1–5 | parametr każdej akcji (np. +0.1 / −1 / przesunięcie Z celki o 1.05) i TAK/NIE |
+| 5. Bryły OZN2 | do 8 brył wyciąganych po ścieżce: wartość OZN2, przesunięcie Y gotowej bryły, TAK/NIE |
+| 6. Zaawansowane | nazwy właściwości (`OZN`, `OZN2`) |
+
+Wzory: X = X₀ + n·głębokość + spoczniki·długość spocznika, Z = Z₀ − n·wysokość,
+H = n·wysokość, L = długość stała + n·długość po skosie + spoczniki·długość spocznika.
+Liczba spoczników = ⌊(n−1) / co ile⌋.
+
+### Praca
+
+1. Wybierz typ w polu C6 i kliknij **Wczytaj ustawienia typu**.
+2. Popraw parametry i kliknij **Przelicz listę**.
+3. Listę po prawej można poprawiać ręcznie: zmienić nazwę, Z albo X, dopisać wiersz.
+   `NIE` w kolumnie „Generuj” oznacza, że wiersz zostanie pominięty.
+4. W MicroStation otwórz plik `.cel` i celkę startową (albo wpisz jej nazwę w C7).
+5. Kliknij **Generuj cele**. Makro pyta o potwierdzenie, a potem w kolumnie „Status”
+   wpisuje wynik dla każdej celi: `OK`, `pominięto - już jest w pliku` albo `BŁĄD: …`.
+
+Ustawienia typów są przepisane z arkuszy skoroszytu i dają dokładnie te same nazwy, Z i X
+co obecne listy (techniczne 53, skarpa 36, ewakuacyjne 65 wierszy, zero różnic).
+Typ „Własne ustawienia” niczego nie wpisuje. Parametry podajesz sam.
+
+Zmiany względem Module1 (poza interfejsem):
+
+- nowa cela jest aktywowana od razu po skopiowaniu, więc wszystkie zmiany trafiają do niej;
+- przed każdą bryłą OZN2 zaznaczenie jest czyszczone, więc „displayset” zawiera tylko
+  profil i ścieżkę tej bryły;
+- cele, które już są w pliku, są pomijane, a błąd jednej celi nie przerywa pozostałych.
 
 ---
 
